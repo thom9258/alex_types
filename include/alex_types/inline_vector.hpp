@@ -20,12 +20,46 @@ public:
   using pointer_t = T *;
   using const_pointer_t = const T *;
 
+  /**
+   * @brief default constructor.
+   * contained instances of `value_t` are uninitialized and
+   * `length()` is 0;
+   */
   constexpr inline_vector() {}
 
+  /**
+   * @brief copy constructor.
+   * @param `other` the other vector.
+   * copies elements of `other` to this.
+   */
+  constexpr inline_vector(const inline_vector &other) {
+    std::uninitialized_copy_n(other.begin(), other.length(), begin());
+    _length = other.length();
+  }
+
+  /**
+   * @brief move constructor.
+   * @param `other` the other vector.
+   * moves elements of `other` to this.
+   */
+  constexpr inline_vector(inline_vector &&other) {
+    std::uninitialized_move_n(other.begin(), other.length(), begin());
+    _length = other.length();
+  }
+
+  /**
+   * @brief destructor.
+   * if `value_t` is trivially destructible, do nothing.
+   */
   constexpr ~inline_vector()
     requires std::is_trivially_destructible_v<value_t>
   = default;
 
+  /**
+   * @brief destructor.
+   * if `value_t` is not trivially destructible, destroy each element
+   * from back to front.
+   */
   constexpr ~inline_vector() { reset(); }
 
   constexpr auto max_length() const -> length_t { return max_length_v; }
@@ -36,6 +70,11 @@ public:
 
   constexpr auto empty() const -> bool { return length() == 0; }
 
+  /**
+   * @brief put value at end.
+   * @param `value` the value to copy to end.
+   * @return if not full a pointer to the element, nullptr if full.
+   */
   [[nodiscard]]
   constexpr auto put(const_reference_t value) & -> pointer_t {
     if (full()) {
@@ -49,6 +88,11 @@ public:
 
   constexpr auto put(const_reference_t value) && = delete;
 
+  /**
+   * @brief emplace value at end.
+   * @tparam `args` constructor arguments for emplacement.
+   * @return if not full a pointer to the element, nullptr if full.
+   */
   template <typename... Args>
   [[nodiscard]]
   constexpr auto emplace(Args &&...args) & -> pointer_t {
@@ -64,6 +108,12 @@ public:
   template <typename... Args>
   constexpr auto emplace(Args &&...args) && = delete;
 
+  /**
+   * @brief emplace value at provided location.
+   * @param `index` the location to emplace.
+   * @param `args` constructor arguments for emplacement.
+   * @return if not full a pointer to the element, nullptr if full.
+   */
   template <typename... Args>
   [[nodiscard]]
   constexpr auto emplace_at(index_t index, Args &&...args) & -> pointer_t {
@@ -82,6 +132,9 @@ public:
     _buffer[index] = std::move(value);
     return &_buffer[index];
   }
+
+  template <typename... Args>
+  constexpr auto emplace_at(index_t index, Args &&...args) && = delete;
 
   constexpr auto last() & -> pointer_t {
     return empty() ? nullptr : &_buffer[_length - 1];

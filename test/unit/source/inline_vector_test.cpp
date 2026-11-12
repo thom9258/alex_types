@@ -22,11 +22,11 @@ TEST(inline_vector, put_returns_valid_ptr) {
 TEST(inline_vector, put_increments_length) {
   auto v = inline_vector<10, int>();
   EXPECT_EQ(v.length(), 0);
-  v.put(15);
+  std::ignore = v.put(15);
   EXPECT_EQ(v.length(), 1);
-  v.put(7);
+  std::ignore = v.put(7);
   EXPECT_EQ(v.length(), 2);
-  v.put(30);
+  std::ignore = v.put(30);
   EXPECT_EQ(v.length(), 3);
 }
 
@@ -45,11 +45,11 @@ TEST(inline_vector, put_beyond_max_returns_nullptr) {
 TEST(inline_vector, emplace_increments_length) {
   auto v = inline_vector<10, int>();
   EXPECT_EQ(v.length(), 0);
-  v.emplace(15);
+  std::ignore = v.emplace(15);
   EXPECT_EQ(v.length(), 1);
-  v.emplace(7);
+  std::ignore = v.emplace(7);
   EXPECT_EQ(v.length(), 2);
-  v.emplace(30);
+  std::ignore = v.emplace(30);
   EXPECT_EQ(v.length(), 3);
 }
 
@@ -60,8 +60,8 @@ struct non_default_constructable {
 
 TEST(inline_vector, emplace_works_for_non_default_constructable_types) {
   auto v = inline_vector<10, non_default_constructable>();
-  v.emplace(3);
-  v.emplace(4);
+  std::ignore = v.emplace(3);
+  std::ignore = v.emplace(4);
   EXPECT_EQ(v.length(), 2);
 }
 
@@ -80,12 +80,14 @@ TYPED_TEST_SUITE(inline_vector_access, access_kinds);
 
 TYPED_TEST(inline_vector_access, peek_indexes_correctly) {
   auto v = inline_vector<int{4}, char>();
-  v.put('a');
-  v.put('b');
-  v.put('c');
-  v.put('d');
+  std::ignore = v.put('a');
+  std::ignore = v.put('b');
+  std::ignore = v.put('c');
+  std::ignore = v.put('d');
 
-  auto& view = TypeParam::view(v);
+  auto &view = TypeParam::view(v);
+  static_assert(std::is_reference_v<decltype(view)>);
+
   ASSERT_EQ(view.length(), view.max_length());
 
   auto p = view.peek(0);
@@ -110,16 +112,17 @@ TYPED_TEST(inline_vector_access, peek_indexes_correctly) {
 
 TYPED_TEST(inline_vector_access, last) {
   auto v = inline_vector<8, char>();
-  auto& view = TypeParam::view(v);
+  auto &view = TypeParam::view(v);
+  static_assert(std::is_reference_v<decltype(view)>);
 
   EXPECT_EQ(view.last(), nullptr);
 
-  v.put('a');
+  std::ignore = v.put('a');
   auto p = view.last();
   ASSERT_NE(p, nullptr);
   EXPECT_EQ(*p, 'a');
 
-  v.put('b');
+  std::ignore = v.put('b');
   p = view.last();
   ASSERT_NE(p, nullptr);
   EXPECT_EQ(*p, 'b');
@@ -127,16 +130,17 @@ TYPED_TEST(inline_vector_access, last) {
 
 TYPED_TEST(inline_vector_access, first) {
   auto v = inline_vector<8, char>();
-  auto& view = TypeParam::view(v);
+  auto &view = TypeParam::view(v);
+  static_assert(std::is_reference_v<decltype(view)>);
 
   EXPECT_EQ(view.first(), nullptr);
 
-  v.put('a');
+  std::ignore = v.put('a');
   auto p = view.first();
   ASSERT_NE(p, nullptr);
   EXPECT_EQ(*p, 'a');
 
-  v.put('b');
+  std::ignore = v.put('b');
   p = view.first();
   ASSERT_NE(p, nullptr);
   EXPECT_EQ(*p, 'a');
