@@ -145,3 +145,15 @@ TYPED_TEST(inline_vector_access, first) {
   ASSERT_NE(p, nullptr);
   EXPECT_EQ(*p, 'a');
 }
+
+#if 0
+#include <string>
+
+static_assert(std::invoke([] {
+  auto v = inline_vector<4, std::string>{};
+  std::ignore = v.put("a");
+  std::ignore = v.emplace_at(0, "b");
+  return v.length() == 2;
+}));
+
+#endif

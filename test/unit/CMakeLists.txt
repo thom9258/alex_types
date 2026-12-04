@@ -14,6 +14,7 @@ set(TESTS
     source/inline_string_test.cpp
     source/inline_vector_test.cpp
     source/inline_lookuptable_test.cpp
+    source/inline_genarray_test.cpp
 )
 
 add_executable(${PROJECT_NAME} main.cpp ${TESTS})

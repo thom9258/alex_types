@@ -1,8 +1,10 @@
 #include <alex_types/tagged_union.hpp>
 #include <gtest/gtest.h>
 
-#include <type_traits>
 #include <print>
+#include <string>
+#include <type_traits>
+#include <vector>
 
 using namespace alex;
 
@@ -10,6 +12,7 @@ struct vec2 {
   float x, y;
 };
 
+namespace {
 using simple_tagged_union = tagged_union<int, double, vec2>;
 
 static_assert(sizeof(simple_tagged_union) ==
@@ -21,15 +24,27 @@ static_assert(std::is_destructible_v<simple_tagged_union>);
 static_assert(simple_tagged_union::tag_of<int>() == 0);
 static_assert(simple_tagged_union::tag_of<double>() == 1);
 static_assert(simple_tagged_union::tag_of<vec2>() == 2);
+} // namespace
 
-TEST(tagged_union, default_initialized_is_ntag) {
+namespace {
+using simple_type_list_t = detail::type_list<int, float, std::string>;
+static_assert(std::same_as<simple_type_list_t::at<0>, int>);
+static_assert(std::same_as<simple_type_list_t::at<1>, float>);
+static_assert(std::same_as<simple_type_list_t::at<2>, std::string>);
+static_assert(simple_type_list_t::contains<int>());
+static_assert(simple_type_list_t::contains<float>());
+static_assert(simple_type_list_t::contains<std::string>());
+static_assert(!simple_type_list_t::contains<std::vector<double>>());
+} // namespace
+
+TEST(tagged_union, default_initialized_is_invalid_tag) {
   auto v = simple_tagged_union{};
-  EXPECT_EQ(v.tag(), tagged_union_ntag);
+  EXPECT_EQ(v.tag(), tagged_union_invalid_tag);
 }
 
 TEST(tagged_union, default_initialized_is_none) {
   auto v = simple_tagged_union{};
-  EXPECT_EQ(v.is<tagged_union_ntag>(), true);
+  EXPECT_EQ(v.initialized(), false);
   EXPECT_EQ(v.is<0>(), false);
   EXPECT_EQ(v.is<1>(), false);
   EXPECT_EQ(v.is<2>(), false);
@@ -101,54 +116,110 @@ TEST(tagged_union, construct) {
   std::println("was vec2: {}", is_vec2 ? "yes" : "no");
 }
 
+namespace operator_signal {
 
+struct target {
+  target() = default;
+  ~target() = default;
+  target(const target &) = delete;
+  target &operator=(const target &) = delete;
+  target(target &&) = default;
+  target &operator=(target &&) = default;
+
+  bool constructed = false;
+  bool moved = false;
+  bool copied = false;
+  bool destructed = false;
+};
 
 // Check that the tagged union does not care about destructors or constructors
-struct destruct_signal {
-  destruct_signal(bool *target) : _target{target} {}
+struct object {
+  explicit object(std::nullptr_t) = delete;
 
-  destruct_signal(const destruct_signal &other) = delete;
-
-  destruct_signal &operator=(const destruct_signal &) = delete;
-
-  destruct_signal(destruct_signal &&other) {
-    std::swap(_target, other._target);
+  explicit object(target *signals) : _signals{signals} {
+    _signals->constructed = true;
   }
 
-  destruct_signal &operator=(destruct_signal &&other) {
-    std::swap(_target, other._target);
+  object(const object &other) = delete;
+
+  object &operator=(const object &) = delete;
+
+  object(object &&other) {
+    std::swap(_signals, other._signals);
+    _signals->moved = true;
+    other._signals->moved = true;
+  }
+
+  object &operator=(object &&other) {
+    std::swap(_signals, other._signals);
+    _signals->moved = true;
+    other._signals->moved = true;
     return *this;
   }
 
-  ~destruct_signal() {
-    if (_target) {
-      *_target = true;
-    }
-  }
+  ~object() { _signals->destructed = true; }
 
-  bool *_target{nullptr};
+  target *_signals;
 };
 
-using tagged_union_destructable = tagged_union<double, vec2, destruct_signal>;
-static_assert(std::is_default_constructible_v<tagged_union_destructable>);
+} // namespace operator_signal
 
-TEST(tagged_union, destruct_signal_works) {
-  auto did_destruct = false;
+TEST(signaller, signals_works) {
+  auto signals = operator_signal::target{};
   {
-    auto signal = destruct_signal(&did_destruct);
-    EXPECT_FALSE(did_destruct);
+    auto object = operator_signal::object(&signals);
+    EXPECT_TRUE(signals.constructed);
+    EXPECT_FALSE(signals.destructed);
   }
 
-  EXPECT_TRUE(did_destruct);
+  EXPECT_TRUE(signals.destructed);
 }
 
-TEST(tagged_union, union_does_not_call_destructors) {
-  auto did_destruct = false;
+TEST(tagged_union, union_calls_constructor_on_emplace) {
+  auto signals = operator_signal::target{};
+  auto v = tagged_union<int, operator_signal::object>{};
+  v.emplace<operator_signal::object>(&signals);
+  EXPECT_TRUE(signals.constructed);
+}
+
+TEST(tagged_union, union_calls_destructors_in_its_own_destructor) {
+  auto signals = operator_signal::target{};
   {
-    auto v = tagged_union<int, destruct_signal>{};
-    v.set(destruct_signal(&did_destruct));
-    EXPECT_FALSE(did_destruct);
+    auto v = tagged_union<int, operator_signal::object>{};
+    v.emplace<operator_signal::object>(&signals);
+    EXPECT_FALSE(signals.destructed);
   }
 
-  EXPECT_FALSE(did_destruct);
+  EXPECT_TRUE(signals.destructed);
+}
+
+TEST(tagged_union, union_calls_destructors_on_emplace) {
+  auto signals = operator_signal::target{};
+  auto v = tagged_union<int, operator_signal::object>{};
+  v.emplace<operator_signal::object>(&signals);
+  EXPECT_FALSE(signals.destructed);
+
+  v.emplace<int>(23);
+  EXPECT_TRUE(signals.destructed);
+}
+
+TEST(tagged_union, union_calls_destructors_on_lvalue_set) {
+  auto signals = operator_signal::target{};
+  auto v = tagged_union<int, operator_signal::object>{};
+  v.emplace<operator_signal::object>(&signals);
+  EXPECT_FALSE(signals.destructed);
+
+  const auto value = int{23};
+  v.set(value);
+  EXPECT_TRUE(signals.destructed);
+}
+
+TEST(tagged_union, union_calls_destructors_on_rvalue_set) {
+  auto signals = operator_signal::target{};
+  auto v = tagged_union<int, operator_signal::object>{};
+  v.emplace<operator_signal::object>(&signals);
+  EXPECT_FALSE(signals.destructed);
+
+  v.set(23);
+  EXPECT_TRUE(signals.destructed);
 }

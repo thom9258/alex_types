@@ -14,7 +14,7 @@ TEST(inline_string, construct_from_literal) {
 }
 
 TEST(inline_string, construct_with_smaller_literal) {
-  inline_string<64> v("oke");
+  inline_string<64> v(inline_string_initialize, "oke");
   EXPECT_EQ(v.size(), 3u);
   EXPECT_EQ(v.max_writeable_size(), 63u);
   EXPECT_EQ(sizeof(v), sizeof(decltype(v)::character_t) * 64u);

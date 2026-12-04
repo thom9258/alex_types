@@ -7,12 +7,81 @@ namespace alex {
 
 namespace detail {
 
-template <typename type_t, typename... args_t>
-  requires(std::is_same_v<type_t, args_t> || ...)
+/** @brief A list of types with utility functions to query the held types.
+ *  @Tparam Ts the types to store.
+ */
+template <typename... Ts> struct type_list {
+  /** @brief The total count of types.
+   */
+  static constexpr auto length_v = sizeof...(Ts);
+
+  /** @brief Get type at index 'I'.
+   */
+  template <std::size_t I> using at = Ts...[I];
+
+  /** @brief Check if type 'T' is specified in the type_list.
+   */
+  template <typename T> [[nodiscard]] static consteval auto contains() -> bool {
+    if constexpr ((std::is_same_v<T, Ts> || ...)) {
+      return true;
+    }
+
+    return false;
+  }
+
+  /** @brief Check if index 'I' is a valid index into the type_list.
+   */
+  template <std::size_t I>
+  [[nodiscard]] static consteval auto indexable() -> bool {
+    return I < length_v;
+  }
+};
+
+/** @brief union chain link inside a larger chain.
+ *
+ * @Tparam First the type this chain link can hold values of.
+ * @Tparam Rest the types the next links in the chain can hold values of.
+ *
+ * @note the held value of type 'First' is contained in a explicitly defaulted
+ * union. the lifetime of the held value is managed externally, and any access
+ * before construction or after destruction is considered undefined behavior.
+ */
+template <typename First, typename... Rest> struct union_chain {
+  union choice_t {
+    constexpr choice_t() {}
+    constexpr ~choice_t() {}
+    First value;
+    union_chain<Rest...> next;
+  } choice;
+};
+
+/** @brief last union chain link inside a larger chain.
+ *
+ * @Tparam Last the type this chain link can hold values of.
+ *
+ * @note the held value of type 'Last' is contained in a explicitly defaulted
+ * union. the lifetime of the held value is managed externally, and any access
+ * before construction or after destruction is considered undefined behavior.
+ */
+template <typename Last> struct union_chain<Last> {
+  union choice_t {
+    constexpr choice_t() {}
+    constexpr ~choice_t() {}
+    Last value;
+  } choice;
+};
+
+/** @brief Get index of type 'T' in types 'Ts'.
+ *
+ *  @Tparam T the type to get the index of.
+ *  @Tparam Ts the types to find the type 'T' in.
+ */
+template <typename T, typename... Ts>
+  requires(type_list<Ts...>::template contains<T>())
 [[nodiscard]]
-consteval auto index_of() -> std::size_t {
-  constexpr bool matches[]{std::is_same_v<type_t, args_t>..., false};
-  for (std::size_t index{0}; index < sizeof...(args_t); ++index) {
+consteval auto union_chain_index() -> std::size_t {
+  constexpr bool matches[]{std::is_same_v<T, Ts>..., false};
+  for (std::size_t index{0}; index < sizeof...(Ts); ++index) {
     if (matches[index]) {
       return index;
     }
@@ -21,126 +90,238 @@ consteval auto index_of() -> std::size_t {
   std::unreachable();
 }
 
-template <typename first_t, typename... rest_t> struct union_chain {
-  union choice_t {
-    constexpr choice_t() {}
-    constexpr ~choice_t() {}
-    first_t value;
-    union_chain<rest_t...> next;
-  } choice;
-};
-
-template <typename last_t> struct union_chain<last_t> {
-  union choice_t {
-    constexpr choice_t() {}
-    constexpr ~choice_t() {}
-    last_t value;
-  } choice;
-};
-
-template <std::size_t index_v, typename... args_t>
-    constexpr auto at(union_chain<args_t...> *link) -> args_t... [index_v] *
-{
-  if constexpr (index_v == 0) {
+/** @brief get a pointer to the contained type of a union_chain at index.
+ *
+ * @Tparam I the chain index to get a value pointer from.
+ * @Tparam Ts the types in the union_chain.
+ *
+ * Recursively descent down the chain to find the union_chain whose index
+ * matches 'I', and return a pointer to its stored value.
+ *
+ * @note the held value at index 'I' is contained in a explicitly defaulted
+ * union. the lifetime of the held value is managed externally, and any access
+ * before construction or after destruction is considered undefined behavior.
+ */
+template <std::size_t I, typename... Ts>
+[[nodiscard]] constexpr auto union_chain_peek(union_chain<Ts...> *link)
+    -> type_list<Ts...>::template at<I> * {
+  if constexpr (I == 0) {
     return std::addressof(link->choice.value);
   } else {
-    return at<index_v - 1>(std::addressof(link->choice.next));
+    return union_chain_peek<I - 1>(std::addressof(link->choice.next));
   }
 }
 
-    template <class... Fs>
-    struct type_matcher : Fs... {
+template <typename Visitor, typename Return, typename... Ts>
+concept is_valid_visitor =
+    (std::is_same_v<Return, std::invoke_result_t<Visitor &, Ts &>> && ...);
+
+template <class... Fs> struct create_visitor : Fs... {
   using Fs::operator()...;
 };
 
 } // namespace detail
 
-inline constexpr const auto tagged_union_ntag =
-  std::numeric_limits<std::size_t>::max();
+inline constexpr const auto tagged_union_invalid_tag =
+    std::numeric_limits<std::size_t>::max();
 
-template <typename... args_t> class tagged_union {
+template <typename... Ts> class tagged_union {
 public:
-  template <typename type_t>
-  // requires(detail::contains<type_t, args_t...>())
-    requires(std::is_same_v<type_t, args_t> || ...)
-  static consteval auto tag_of() -> std::size_t {
-    return detail::index_of<type_t, args_t...>();
+  using type_list = detail::type_list<Ts...>;
+
+  ~tagged_union() { destroy_current(); }
+
+  /**
+   * Get the chain index of type 'T'.
+   * @Tparam T the type to get the tag index for.
+   */
+  template <typename T>
+    requires(type_list::template contains<T>())
+  [[nodiscard]] static consteval auto tag_of() -> std::size_t {
+    return detail::union_chain_index<T, Ts...>();
   }
 
-  template <typename type_t> constexpr auto set(const type_t &value) -> void {
-    constexpr auto tag = tag_of<type_t>();
-    auto *target = detail::at<tag>(&_chain);
-    if (target != nullptr) {
-      *target = value;
-      _tag = tag;
-    }
-  }
-
-  template <typename type_t> constexpr auto set(type_t &&value) -> void {
-    constexpr auto tag = tag_of<type_t>();
-    auto *target = detail::at<tag>(&_chain);
-    if (target != nullptr) {
-      *target = std::move(value);
-      _tag = tag;
-    }
-  }
-
-  constexpr auto tag() const -> std::size_t { return _tag; }
-
-  template <std::size_t tag_v> constexpr auto is() const -> bool {
-    return _tag == tag_v;
-  }
-
-  template <typename type_t> constexpr auto is() const -> bool {
-    return tag_of<type_t>() == _tag;
-  }
-
-  template <std::size_t tag_v>
-      constexpr auto peek() -> args_t... [tag_v] *
-  {
-    if (!is<tag_v>()) {
+  /**
+   * @brief Set the index of tag index at 'T' to 'value' using copy semantics.
+   * @Tparam T the type to set.
+   * @param value the value to copy.
+   * The internally held current tag index is set to the tag index of 'T'.
+   */
+  template <typename T, typename... Args>
+    requires(type_list::template contains<T>())
+  constexpr auto emplace(Args &&...args) -> T * {
+    destroy_current();
+    constexpr auto target_tag = tag_of<T>();
+    auto *target = detail::union_chain_peek<target_tag>(&_chain);
+    if (target == nullptr) {
       return nullptr;
     }
 
-    return detail::at<tag_v>(&_chain);
+    auto *result = std::construct_at(target, std::forward<Args>(args)...);
+    _tag = target_tag;
+    return result;
   }
 
-      template <typename type_t>
-      constexpr auto peek() -> type_t * {
-    return peek<tag_of<type_t>()>();
+  /**
+   * @brief Set the index of tag index at 'T' to 'value' using copy semantics.
+   * @Tparam T the type to set.
+   * @param value the value to copy.
+   * The internally held current tag index is set to the tag index of 'T'.
+   */
+  template <typename T>
+    requires(type_list::template contains<T>())
+  constexpr auto set(const T &value) -> void {
+    destroy_current();
+    emplace<T>(value);
   }
 
-  template <typename visitor_t>
-  constexpr decltype(auto) visit(visitor_t &&vis) {
-    using result_t = std::invoke_result_t<visitor_t &, args_t...[0] &>;
-    static_assert(
-        (std::is_same_v<result_t,
-                        std::invoke_result_t<visitor_t &, args_t &>> &&
-         ...),
-        "all visitor overloads must return the same type");
+  /**
+   * @brief Set the index of tag index at 'T' to 'value' using move semantics.
+   * @Tparam T the type to set.
+   * @param value the value to insert.
+   * The internally held current tag index is set to the tag index of 'T'.
+   */
+  template <typename T>
+    requires(type_list::template contains<T>())
+  constexpr auto set(T &&value) -> void {
+    destroy_current();
+    emplace<T>(std::move(value));
+  }
 
-    return [&]<std::size_t... is>(std::index_sequence<is...>) -> result_t {
-      using fn_t = result_t (*)(tagged_union &, visitor_t &);
+  /**
+   * @brief Check if tagged_union contains any value.
+   */
+  [[nodiscard]] constexpr auto initialized() const -> bool {
+    return tag() != tagged_union_invalid_tag;
+  }
+
+  /**
+   * @brief Get current tag index.
+   */
+  [[nodiscard]] constexpr auto tag() const -> std::size_t { return _tag; }
+
+  /**
+   * @brief Check current tag index matches the tag index of 'V'.
+   * @Tparam the index to check for.
+   */
+  template <std::size_t I>
+    requires(type_list::template indexable<I>())
+  [[nodiscard]] constexpr auto is() const -> bool {
+    return tag() == I;
+  }
+
+  /**
+   * @brief Check current tag index matches the tag index of type 'T'.
+   * @Tparam the type to check for.
+   */
+  template <typename T>
+    requires(type_list::template contains<T>())
+  [[nodiscard]] constexpr auto is() const -> bool {
+    return tag_of<T>() == tag();
+  }
+
+  /**
+   * @brief Get a pointer to the value at tag index 'V'.
+   * @Tparam the index to peek at.
+   * @return a pointer to the type at tag index 'V', the returned pointer
+   *         is non-null if tag index 'V' is equal to 'tag()' , otherwise
+   *         the nullptr is returned.
+   */
+  template <std::size_t I>
+    requires(type_list::template indexable<I>())
+  [[nodiscard]] constexpr auto peek() -> typename type_list::template at<I> * {
+    if (!is<I>()) {
+      return nullptr;
+    }
+
+    return detail::union_chain_peek<I>(&_chain);
+  }
+
+  /**
+   * @brief Get a pointer to the value of type 'T'.
+   * @Tparam the index to peek at.
+   * @return a pointer to the type at tag index 'V', the returned pointer
+   *         is non-null if tag index 'V' is equal to 'tag()' , otherwise
+   *         the nullptr is returned.
+   */
+  template <typename T>
+    requires(type_list::template contains<T>())
+  [[nodiscard]] constexpr auto peek() -> T * {
+    return peek<tag_of<T>()>();
+  }
+
+  /**
+   * @brief Apply a visitor object of type 'Visitor' to tagged_union.
+   * @Tparam Visitor the visitor object to apply.
+   *
+   * The visitor object's call operator matching the type at the current tag
+   * index is engaged.
+   *
+   * @return A value of the shared result type of the visitor's call operators.
+   */
+  template <typename Visitor,
+            typename Result = std::invoke_result_t<
+                Visitor, typename type_list::template at<0> &>>
+  [[nodiscard]] constexpr auto visit(Visitor &&vis) -> Result {
+    static_assert(detail::is_valid_visitor<Visitor, Result, Ts...>,
+                  "all visitor overloads must return the same result type");
+
+    return [&]<std::size_t... Is>(std::index_sequence<Is...>) -> Result {
+      using fn_t = Result (*)(tagged_union &, Visitor &);
       static constexpr fn_t table[] = {
-          [](tagged_union &self, visitor_t &v) -> result_t {
-            return std::invoke(v, *detail::at<is>(&self._chain));
+          [](tagged_union &self, Visitor &v) -> Result {
+            return std::invoke(v, *detail::union_chain_peek<Is>(&self._chain));
           }...};
       return table[_tag](*this, vis);
-    }(std::index_sequence_for<args_t...>{});
+    }(std::index_sequence_for<Ts...>{});
   }
 
+#if 0
   template <typename result_t, typename... fs_t>
-  constexpr auto match(fs_t &&...fs) -> result_t {
-    return visit<result_t>(detail::type_matcher{std::forward<fs_t>(fs)...});
+  [[nodiscard]] constexpr auto match(fs_t &&...fs) -> result_t {
+    return visit<result_t>(detail::create_visitor{std::forward<fs_t>(fs)...});
   }
+#endif
 
-  template <typename... fs_t> constexpr auto match(fs_t &&...fs) {
-    return visit(detail::type_matcher{std::forward<fs_t>(fs)...});
+  /**
+   * @brief Apply a series of functions that can be invoked on values contained
+   * in the tagged_union.
+   * @Tparam Fns the functions to apply.
+   *
+   * The functions are not required to contain a match for every possible
+   * contained value.
+   * a function with input of type 'auto' can be provided as a "default case" if
+   * default invokation is decired.
+   *
+   * The function matching the type at the current tag index is
+   * invoked with the value at the current tag index.
+   *
+   * @return The invoked result of the function matching the current tag index
+   *         applied to the value stored at current tag index.
+   */
+  template <typename... Fns> [[nodiscard]] constexpr auto match(Fns &&...fs) {
+    return visit(detail::create_visitor{std::forward<Fns>(fs)...});
   }
 
 private:
-  std::size_t _tag{tagged_union_ntag};
-  detail::union_chain<args_t...> _chain;
+  /**
+   * @brief destroy the currently held value at index tag().
+   */
+  constexpr auto destroy_current() -> void {
+    if (!initialized()) {
+      return;
+    }
+
+    auto destroy = [](auto &value) -> void {
+      std::destroy_at(std::addressof(value));
+    };
+
+    match(destroy);
+    _tag = tagged_union_invalid_tag;
+  }
+
+  std::size_t _tag{tagged_union_invalid_tag};
+  detail::union_chain<Ts...> _chain;
 };
 
 } // namespace alex

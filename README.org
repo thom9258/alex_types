@@ -8,7 +8,7 @@ Alex-Types aims to be minimal and highly optimized, and implements the data stru
 
 
 * Examples
-
+  
 ** Inline-String
 
 Inline string is meant to provide compile-time string manipulation:
