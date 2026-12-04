@@ -1,112 +1,128 @@
 #pragma once
 
-#include <cstring>
+#include <algorithm>
 #include <format>
 #include <string_view>
+#include <utility>
 
 namespace alex {
 
+namespace detail {
+
 using inline_string_length_t = std::size_t;
 
-template <inline_string_length_t buffer_size> class inline_string {
-public:
-  static constexpr const auto buffer_size_v =
-      (buffer_size < 1) ? 1 : buffer_size;
+template <inline_string_length_t N> using literal_reference = const char (&)[N];
 
-  static constexpr const auto max_writeable_size_v = buffer_size_v - 1;
+template <inline_string_length_t N>
+constexpr auto validate_literal(literal_reference<N> literal) -> void {
+  static_assert(N > 0);
+  if (literal[N - 1] != '\0') {
+    // compile-time error if literal is not null-terminated
+    std::unreachable();
+  }
+}
+
+} // namespace detail
+
+template <detail::inline_string_length_t N> class inline_string {
+public:
+  static constexpr const auto max_length_v = (N < 1) ? 1 : N;
+  static constexpr const auto nullterminator_v = char{'\0'};
 
   using character_t = char;
-  using length_t = inline_string_length_t;
+  using length_t = detail::inline_string_length_t;
 
-  template <length_t literal_size>
-  using string_literal_t = const char (&)[literal_size];
+  constexpr inline_string() = default;
 
-  explicit constexpr inline_string(string_literal_t<buffer_size_v> str) {
-    for (length_t i = 0; i < buffer_size_v; ++i) {
-      _buffer[i] = str[i];
-    }
+  explicit consteval inline_string(detail::literal_reference<N> literal) {
+    detail::validate_literal(literal);
+    std::copy_n(literal, N, _buffer);
   }
 
-  template <length_t other_literal_size>
-  explicit constexpr inline_string(string_literal_t<other_literal_size> str) {
-    static_assert(other_literal_size <= buffer_size_v);
-    for (length_t i = 0; i < other_literal_size; ++i) {
-      _buffer[i] = str[i];
-    }
+  template <detail::inline_string_length_t OtherN>
+    requires(OtherN <= max_length_v)
+  explicit consteval inline_string(detail::literal_reference<OtherN> literal) {
+    detail::validate_literal(literal);
+    std::copy_n(literal, OtherN, _buffer);
   }
 
-  constexpr auto try_set(std::string_view const other) -> bool {
-    const auto characters_to_write = std::min(other.size(), buffer_size_v);
-    if (characters_to_write > max_writeable_size_v) {
-      return false;
-    }
-
-    std::strncpy(_buffer, other.data(), characters_to_write);
-    _buffer[characters_to_write + 1] = '\0';
-    return true;
+  static constexpr auto max_length() -> detail::inline_string_length_t {
+    return max_length_v;
   }
 
-  constexpr auto max_writeable_size() const -> length_t { return buffer_size_v - 1; }
-
-  constexpr auto size() const -> length_t {
-    for (auto i = length_t{0}; i < buffer_size_v; i++) {
+  constexpr auto length() const -> length_t {
+    for (auto i = length_t{0}; i < max_length(); i++) {
       if (_buffer[i] == '\0') {
         return i;
       }
     }
 
-    return buffer_size_v;
+    return max_length();
   }
 
-  constexpr auto view() const -> std::string_view { return {_buffer, size()}; }
+  constexpr auto try_set(std::string_view other) -> bool {
+    const auto characters_to_write = std::min(other.size(), max_length()-1);
+    if (characters_to_write > max_length_v) {
+      return false;
+    }
+
+    std::copy_n(other.data(), characters_to_write, _buffer);
+    _buffer[characters_to_write] = nullterminator_v;
+    return true;
+  }
+
+  constexpr auto view() const -> std::string_view {
+    return {_buffer, length()};
+  }
+
   constexpr auto unsafe_dataptr() const -> const character_t * {
     return _buffer;
   }
   constexpr auto unsafe_mutable_dataptr() -> character_t * { return _buffer; }
 
-  template <length_t other_size>
-  constexpr auto operator==(inline_string<other_size> other) const -> bool {
-    return std::strncmp(unsafe_dataptr(), other.unsafe_dataptr(),
-                        std::min(other_size, size())) == 0;
+  template <length_t OtherN>
+  constexpr auto operator==(inline_string<OtherN> other) const -> bool {
+    return view() == other.view();
   }
 
-  template <length_t other_literal_size>
-  constexpr auto operator==(string_literal_t<other_literal_size> other) const
+  template <length_t OtherN>
+  consteval auto operator==(detail::literal_reference<OtherN> other) const
       -> bool {
-    return *this == inline_string<other_literal_size>(other);
-  }
-
-  template <length_t other_size_value>
-  constexpr auto operator+(const inline_string<other_size_value> &other) const
-      -> auto {
-    constexpr const auto this_writeable_size = buffer_size_v - 1;
-    constexpr const auto other_size = other_size_value;
-    auto result = inline_string<this_writeable_size + other_size>("");
-
-    auto index = length_t{0};
-    for (length_t i = 0; i < this_writeable_size; ++i) {
-      result.unsafe_mutable_dataptr()[index++] = unsafe_dataptr()[i];
-    }
-
-    for (length_t i = 0; i < other_size; ++i) {
-      result.unsafe_mutable_dataptr()[index++] = other.unsafe_dataptr()[i];
-    }
-
-    return result;
-  }
-
-  template <length_t other_literal_size>
-  constexpr auto operator+(string_literal_t<other_literal_size> other) const
-      -> auto {
-    return *this + inline_string<other_literal_size>(other);
+    return *this == inline_string<OtherN>(other);
   }
 
 private:
-  character_t _buffer[buffer_size_v]{};
+  character_t _buffer[max_length_v]{};
 };
 
-template <inline_string_length_t size_value>
-inline_string(const char (&)[size_value]) -> inline_string<size_value>;
+template <detail::inline_string_length_t N>
+inline_string(const char (&)[N]) -> inline_string<N>;
+
+template <detail::inline_string_length_t LhsN,
+          detail::inline_string_length_t RhsN,
+          detail::inline_string_length_t ResultN =
+              inline_string<LhsN>::max_length() +
+              inline_string<RhsN>::max_length() - 1>
+constexpr auto operator+(const inline_string<LhsN> &lhs,
+                         const inline_string<RhsN> &rhs)
+    -> inline_string<ResultN> {
+  auto result = inline_string<ResultN>{};
+  const auto lhs_length = lhs.length();
+  auto *out = result.unsafe_mutable_dataptr();
+  std::copy_n(lhs.unsafe_dataptr(), lhs_length, out);
+  std::copy_n(rhs.unsafe_dataptr(), rhs.length(), out + lhs_length);
+  return result;
+}
+
+template <detail::inline_string_length_t LhsN,
+          detail::inline_string_length_t RhsN,
+          detail::inline_string_length_t ResultN =
+              inline_string<LhsN>::max_length() + RhsN - 1>
+constexpr auto operator+(const inline_string<LhsN> &lhs,
+                         detail::literal_reference<RhsN> rhs)
+    -> inline_string<ResultN> {
+  return lhs + inline_string<RhsN>(rhs);
+}
 
 } // namespace alex
 
