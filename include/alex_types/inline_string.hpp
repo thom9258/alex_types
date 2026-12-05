@@ -56,7 +56,8 @@ template <detail::inline_string_length_t N> class inline_string {
 public:
   /** @brief length of the inline memory buffer, adapted to be at least 1.
    */
-  static constexpr const auto buffer_size_v = (N < 1) ? 1 : N;
+  static_assert(N > 0);
+  static constexpr const auto buffer_size_v = N;
 
   /** @brief length type of the inline memory.
    */

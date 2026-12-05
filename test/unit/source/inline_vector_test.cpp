@@ -1,6 +1,8 @@
 #include <alex_types/inline_vector.hpp>
 #include <gtest/gtest.h>
 
+#include <string>
+
 using namespace alex;
 
 TEST(inline_vector, simple_info) {
@@ -63,6 +65,18 @@ TEST(inline_vector, emplace_works_for_non_default_constructable_types) {
   std::ignore = v.emplace(3);
   std::ignore = v.emplace(4);
   EXPECT_EQ(v.length(), 2);
+}
+
+TEST(inline_vector, emplace_at) {
+  auto v = inline_vector<10, std::string>();
+  std::ignore = v.emplace("alice");
+  std::ignore = v.emplace("bob");
+  EXPECT_EQ(v.length(), 2);
+  std::ignore = v.emplace_at(1, "alex");
+  ASSERT_EQ(v.length(), 3);
+  EXPECT_EQ(*v.peek(0), "alice");
+  EXPECT_EQ(*v.peek(1), "alex");
+  EXPECT_EQ(*v.peek(2), "bob");
 }
 
 struct as_mutable {
@@ -147,7 +161,6 @@ TYPED_TEST(inline_vector_access, first) {
 }
 
 #if 0
-#include <string>
 
 static_assert(std::invoke([] {
   auto v = inline_vector<4, std::string>{};

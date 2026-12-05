@@ -1,11 +1,39 @@
+#pragma once
+
 #include <functional>
 #include <limits>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
 namespace alex {
 
 namespace detail {
+
+/** @brief pack_at deduction guide and undefined invalid case.
+ *  @tparam I the index to get the type of.
+ *  @tparam Ts the types to index into.
+ */
+template <std::size_t I, typename... Ts> struct pack_at;
+
+/** @brief pack_at base case.
+ *  @tparam First the matching type at index 0.
+ *  @tparam Rest the rest of the types after First.
+ */
+template <typename First, typename... Rest> struct pack_at<0, First, Rest...> {
+  using type = First;
+};
+
+/** @brief pack_at recursive case.
+ *  @tparam I the current recursion index.
+ *  @tparam First the matching type at the current index.
+ *  @tparam Rest the rest of the types after First.
+ *  @note recursively inherits its own type until I becomes 0 and the base
+ *        case is hit, or until the undefined deduction guide results in a
+ *        compile-error.
+ */
+template <std::size_t I, typename First, typename... Rest>
+struct pack_at<I, First, Rest...> : pack_at<I - 1, Rest...> {};
 
 /** @brief A list of types with utility functions to query the held types.
  *  @Tparam Ts the types to store.
@@ -17,7 +45,7 @@ template <typename... Ts> struct type_list {
 
   /** @brief Get type at index 'I'.
    */
-  template <std::size_t I> using at = Ts...[I];
+  template <std::size_t I> using at = pack_at<I, Ts...>::type;
 
   /** @brief Check if type 'T' is specified in the type_list.
    */

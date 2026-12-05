@@ -1,18 +1,23 @@
 #pragma once
 
+#include "alex_types/assert.hpp"
 #include <cstddef>
 #include <memory>
 #include <type_traits>
 #include <utility>
 
 namespace alex {
+namespace detail {
+using inline_vector_length_t = std::size_t;
+}
 
-template <std::size_t N, typename T> class inline_vector {
+template <detail::inline_vector_length_t N, typename T> class inline_vector {
 public:
-  using length_t = decltype(N);
+  using length_t = detail::inline_vector_length_t;
   using index_t = length_t;
-  static const constexpr auto max_length_v =
-      static_cast<length_t>((N < 1) ? 1 : N);
+
+  static_assert(N > 0);
+  static const constexpr auto max_length_v = N;
 
   using value_t = T;
   using reference_t = T &;
@@ -127,8 +132,8 @@ public:
     std::construct_at(&_buffer[_length], std::move(_buffer[_length - 1]));
     _length++;
 
-    std::move_backward(_buffer[index], _buffer[_length - 2],
-                       _buffer[_length - 1]);
+    std::move_backward(&_buffer[index], &_buffer[_length - 2],
+                       &_buffer[_length - 1]);
     _buffer[index] = std::move(value);
     return &_buffer[index];
   }
@@ -136,50 +141,50 @@ public:
   template <typename... Args>
   constexpr auto emplace_at(index_t index, Args &&...args) && = delete;
 
-  constexpr auto last() & -> pointer_t {
-    return empty() ? nullptr : &_buffer[_length - 1];
-  }
+  constexpr auto begin() const & -> const_pointer_t { return _buffer; }
+  constexpr auto begin() const && = delete;
+  constexpr auto begin() & -> pointer_t { return _buffer; }
+  constexpr auto begin() && = delete;
 
-  constexpr auto last() const & -> const_pointer_t {
-    return empty() ? nullptr : &_buffer[_length - 1];
-  }
+  constexpr auto end() const & -> const_pointer_t { return _buffer + _length; }
+  constexpr auto end() const && = delete;
+  constexpr auto end() & -> pointer_t { return _buffer + _length; }
+  constexpr auto end() && = delete;
 
-  constexpr auto last() const && = delete;
-
-  constexpr auto first() & -> pointer_t {
-    return empty() ? nullptr : &_buffer[0];
-  }
+  constexpr auto first() & -> pointer_t { return empty() ? nullptr : begin(); }
+  constexpr auto first() && = delete;
 
   constexpr auto first() const & -> const_pointer_t {
-    return empty() ? nullptr : &_buffer[0];
+    return empty() ? nullptr : begin();
   }
 
   constexpr auto first() const && = delete;
 
-  constexpr auto begin() const & -> const_pointer_t { return _buffer; }
-  constexpr auto begin() const && = delete;
-
-  constexpr auto end() const & -> const_pointer_t { return &_buffer[_length]; }
-  constexpr auto end() const && = delete;
-
-  constexpr auto unsafe_begin() & -> pointer_t { return _buffer; }
-  constexpr auto unsafe_begin() && = delete;
-
-  constexpr auto unsafe_end() & -> pointer_t { return &_buffer[_length]; }
-  constexpr auto unsafe_end() && = delete;
-
-  constexpr auto peek(index_t index) & -> pointer_t {
-    return in_range(index) ? &_buffer[index] : nullptr;
+  constexpr auto last() & -> pointer_t {
+    return empty() ? nullptr : end() - 1;
   }
 
+  constexpr auto last() const & -> const_pointer_t {
+    return empty() ? nullptr : end() - 1;
+  }
+
+  constexpr auto last() const && = delete;
+
+  constexpr auto peek(index_t index) & -> pointer_t {
+    return in_range(index) ? _buffer + index : nullptr;
+  }
+
+  constexpr auto peek(index_t index) && = delete;
+
   constexpr auto peek(index_t index) const & -> const_pointer_t {
-    return in_range(index) ? &_buffer[index] : nullptr;
+    return in_range(index) ? _buffer + index : nullptr;
   }
 
   constexpr auto peek(index_t index) const && = delete;
 
   constexpr auto pop() -> void {
     if (empty()) {
+      ALEX_TYPES_ASSERT(false, "pop was called on an empty inline_vector");
       return;
     }
 
@@ -199,7 +204,9 @@ private:
     return index < length();
   }
 
-  union { // Defer construction of value_t
+  union {
+    // @note Defer construction and destruction of elements in _buffer
+    //       so it can be handled explicitly through API usage.
     value_t _buffer[max_length_v];
   };
 
@@ -207,5 +214,3 @@ private:
 };
 
 } // namespace alex
-
-static_assert(alex::inline_vector<0, char>::max_length_v == 1);
