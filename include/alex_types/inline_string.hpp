@@ -27,12 +27,12 @@ inline constexpr auto inline_string_nullterminator_v =
     inline_string_character_t{'\0'};
 
 /** @brief A using declaration for references to string literals.
- *  @Tparam N the length of the string literal.
+ *  @tparam N the length of the string literal.
  */
 template <inline_string_length_t N> using literal_reference = const char (&)[N];
 
 /** @brief Validate a string literal reference.
- *  @Tparam N the length of the string literal.
+ *  @tparam N the length of the string literal.
  *  @param literal the literal to validate.
  */
 template <inline_string_length_t N>
@@ -47,17 +47,16 @@ constexpr auto validate_literal(literal_reference<N> literal) -> void {
 } // namespace detail
 
 /** @brief string with inline character memory.
- *  @Tparam N the length of the inline string character memory.
+ *  @tparam N the buffer length of the inline string character memory.
+ *  @note the inline_string will at-most hold N-1 non nullterminator characters.
+ *        As such a inline_string("alex") has a N = 5 and at-most holds 4
+ *        characters.
  */
 template <detail::inline_string_length_t N> class inline_string {
 public:
   /** @brief length of the inline memory buffer, adapted to be at least 1.
    */
   static constexpr const auto buffer_size_v = (N < 1) ? 1 : N;
-
-  /** @brief maximum length of strings to store in the inline buffer.
-   */
-  static constexpr const auto max_length_v = buffer_size_v - 1;
 
   /** @brief length type of the inline memory.
    */
@@ -87,7 +86,7 @@ public:
    * @return the maximum length of a string inside of the inline buffer.
    */
   static constexpr auto max_length() -> detail::inline_string_length_t {
-    return max_length_v;
+    return buffer_size_v - 1;
   }
 
   /** @brief inline string default constructor.
@@ -107,7 +106,7 @@ public:
   /**
    * @brief inline string constructor from string literal of smaller size than
    *        buffer_size().
-   * @Tparam the size of the literal to initialize as.
+   * @tparam OtherN the size of the literal to initialize as.
    * @param literal the literal reference to initialize as.
    * @note consteval validated ensure nullterminated literals are provided.
    */
@@ -205,7 +204,7 @@ public:
 
   /**
    * @brief compare with other inline_string.
-   * @Tparam the length of the other inline string for comparison.
+   * @tparam OtherN the length of the other inline string for comparison.
    * @param other the other inline string for comparison.
    * @return 'true' if the content of each inline memories is equal and each
    *         length()'s are equal, otherwise 'false' is returned.
@@ -217,7 +216,7 @@ public:
 
   /**
    * @brief compare with string literal.
-   * @Tparam the length of the string literal for comparison.
+   * @tparam OtherN the length of the string literal for comparison.
    * @param other the string literal for comparison.
    * @return 'true' if the content of the inline memory and the string
    *         literal is equal and the length of the string literal is
@@ -237,10 +236,8 @@ private:
  * @brief Class template argument deduction (CTAD) for inline_string length
  *        from string literals of unspecified length.
  *
- * @Tparam the string literal length for deduction.
+ * @tparam N the string literal length for deduction.
  * @param the string literal.
- *
- * @return  inline_string with length equal to the string literal length.
  */
 template <detail::inline_string_length_t N>
 inline_string(const char (&)[N]) -> inline_string<N>;
@@ -248,8 +245,8 @@ inline_string(const char (&)[N]) -> inline_string<N>;
 /**
  * @brief concatenate inline_strings.
  *
- * @Tparam LhsN the length of inline_string on the left hand side.
- * @Tparam RhsN the length of inline_string on the right hand side.
+ * @tparam LhsN the length of inline_string on the left hand side.
+ * @tparam RhsN the length of inline_string on the right hand side.
  * @param lhs the left hand side inline_string.
  * @param rhs the right hand side inline_string.
 
@@ -277,8 +274,8 @@ constexpr auto operator+(const inline_string<LhsN> &lhs,
 /**
  * @brief concatenate an inline_string with a string literal.
  *
- * @Tparam LhsN the length of inline_string on the left hand side.
- * @Tparam RhsN the length of string literal on the right hand side.
+ * @tparam LhsN the length of inline_string on the left hand side.
+ * @tparam RhsN the length of string literal on the right hand side.
  * @param lhs the left hand side inline_string.
  * @param rhs the right hand side string literal.
 
