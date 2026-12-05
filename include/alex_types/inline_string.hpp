@@ -54,7 +54,7 @@ constexpr auto validate_literal(literal_reference<N> literal) -> void {
  */
 template <detail::inline_string_length_t N> class inline_string {
 public:
-  /** @brief length of the inline memory buffer, adapted to be at least 1.
+  /** @brief length of the inline memory buffer.
    */
   static_assert(N > 0);
   static constexpr const auto buffer_size_v = N;
@@ -227,6 +227,16 @@ public:
   consteval auto operator==(detail::literal_reference<OtherN> other) const
       -> bool {
     return *this == inline_string<OtherN>(other);
+  }
+
+  /**
+   * @brief compare with std::string_view.
+   * @param other the view for comparison.
+   * @return 'true' if the content of this instance is equal to 'other',
+   *         otherwise 'false' is returned.
+   */
+  constexpr auto operator==(std::string_view other) const -> bool {
+    return view() == other;
   }
 
 private:

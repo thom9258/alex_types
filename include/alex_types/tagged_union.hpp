@@ -183,9 +183,10 @@ public:
   }
 
   /**
-   * @brief Set the index of tag index at 'T' to 'value' using copy semantics.
+   * @brief Construct in-place the index of tag index at 'T' to 'value'..
    * @Tparam T the type to set.
-   * @param value the value to copy.
+   * @Tparam Args the arguments to forward to the constructor of 'T'.
+   * @param the arguments to forward.
    * The internally held current tag index is set to the tag index of 'T'.
    */
   template <typename T, typename... Args>
@@ -215,7 +216,6 @@ public:
       return target;
     }
 
-    destroy_current();
     return emplace<T>(value);
   }
 
@@ -234,7 +234,6 @@ public:
       return target;
     }
 
-    destroy_current();
     return emplace<T>(std::move(value));
   }
 
@@ -308,6 +307,12 @@ public:
   template <typename T>
     requires(type_list::template contains<T>())
   [[nodiscard]] constexpr auto peek() -> T * {
+    return peek<tag_of<T>()>();
+  }
+
+  template <typename T>
+    requires(type_list::template contains<T>())
+  [[nodiscard]] constexpr auto peek() const -> const T * {
     return peek<tag_of<T>()>();
   }
 
