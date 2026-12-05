@@ -39,7 +39,7 @@ static_assert(!simple_type_list_t::contains<std::vector<double>>());
 
 TEST(tagged_union, default_initialized_is_invalid_tag) {
   auto v = simple_tagged_union{};
-  EXPECT_EQ(v.tag(), tagged_union_invalid_tag);
+  EXPECT_EQ(v.tag(), detail::tagged_union_invalid_tag);
 }
 
 TEST(tagged_union, default_initialized_is_none) {
@@ -77,6 +77,24 @@ TEST(tagged_union, construct_correctly_sets_internal_state) {
   EXPECT_EQ(v.tag(), 2);
 }
 
+TEST(tagged_union, set_on_itself) {
+  auto v = tagged_union<double, std::string>{};
+  v.set(std::string("alice"));
+  EXPECT_TRUE(v.is<std::string>());
+
+  { // lvalue
+    const auto s = std::string("alex");
+    v.set(s);
+    EXPECT_TRUE(v.is<std::string>());
+  }
+
+  { // rvalue
+    v.set(std::string("alex"));
+    EXPECT_TRUE(v.is<std::string>());
+  }
+
+}
+
 TEST(tagged_union, construct) {
   auto v = simple_tagged_union{};
 
@@ -94,21 +112,40 @@ TEST(tagged_union, construct) {
     break;
   };
 
-  if (int *p = v.peek<int>()) {
+  if (int *pi = v.peek<int>()) {
     std::println("modified int");
-    *p = 2;
-  } else if (double *p = v.peek<1>()) {
+    *pi = 2;
+  } else if (double *pd = v.peek<1>()) {
     std::println("modified double");
-    *p = 3.14;
-  } else if (vec2 *p = v.peek<vec2>()) {
+    *pd = 3.14;
+  } else if (vec2 *pv2 = v.peek<vec2>()) {
     std::println("modified vec2");
-    p->x = 4;
+    pv2->x = 4;
   }
 
   const auto stringified =
       v.match([](int i) { return std::format("int {}", i); },
               [](double d) { return std::format("double {}", d); },
-              [](vec2 v) { return std::format("vec2 {},{}", v.x, v.y); });
+              [](vec2 v2) { return std::format("vec2 {},{}", v2.x, v2.y); });
+  std::println("value: {}", stringified);
+
+  const auto is_vec2 =
+      v.match([](auto) { return false; }, [](vec2) { return true; });
+  std::println("was vec2: {}", is_vec2 ? "yes" : "no");
+}
+
+TEST(tagged_union, const_match_and_visit) {
+
+  const auto v = std::invoke([]() {
+    auto res = simple_tagged_union{};
+    res.set(vec2{1.01f, 0.5f});
+    return res;
+  });
+
+  const auto stringified = v.match(
+      [](int i) { return std::format("int {}", i); },
+      [](double d) { return std::format("double {}", d); },
+      [](const vec2 &v2) { return std::format("vec2 {},{}", v2.x, v2.y); });
   std::println("value: {}", stringified);
 
   const auto is_vec2 =
@@ -178,7 +215,7 @@ TEST(signaller, signals_works) {
 TEST(tagged_union, union_calls_constructor_on_emplace) {
   auto signals = operator_signal::target{};
   auto v = tagged_union<int, operator_signal::object>{};
-  v.emplace<operator_signal::object>(&signals);
+  std::ignore = v.emplace<operator_signal::object>(&signals);
   EXPECT_TRUE(signals.constructed);
 }
 
@@ -186,7 +223,7 @@ TEST(tagged_union, union_calls_destructors_in_its_own_destructor) {
   auto signals = operator_signal::target{};
   {
     auto v = tagged_union<int, operator_signal::object>{};
-    v.emplace<operator_signal::object>(&signals);
+    std::ignore = v.emplace<operator_signal::object>(&signals);
     EXPECT_FALSE(signals.destructed);
   }
 
@@ -196,17 +233,17 @@ TEST(tagged_union, union_calls_destructors_in_its_own_destructor) {
 TEST(tagged_union, union_calls_destructors_on_emplace) {
   auto signals = operator_signal::target{};
   auto v = tagged_union<int, operator_signal::object>{};
-  v.emplace<operator_signal::object>(&signals);
+  std::ignore = v.emplace<operator_signal::object>(&signals);
   EXPECT_FALSE(signals.destructed);
 
-  v.emplace<int>(23);
+  std::ignore = v.emplace<int>(23);
   EXPECT_TRUE(signals.destructed);
 }
 
 TEST(tagged_union, union_calls_destructors_on_lvalue_set) {
   auto signals = operator_signal::target{};
   auto v = tagged_union<int, operator_signal::object>{};
-  v.emplace<operator_signal::object>(&signals);
+  std::ignore = v.emplace<operator_signal::object>(&signals);
   EXPECT_FALSE(signals.destructed);
 
   const auto value = int{23};
@@ -217,7 +254,7 @@ TEST(tagged_union, union_calls_destructors_on_lvalue_set) {
 TEST(tagged_union, union_calls_destructors_on_rvalue_set) {
   auto signals = operator_signal::target{};
   auto v = tagged_union<int, operator_signal::object>{};
-  v.emplace<operator_signal::object>(&signals);
+  std::ignore = v.emplace<operator_signal::object>(&signals);
   EXPECT_FALSE(signals.destructed);
 
   v.set(23);

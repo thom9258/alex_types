@@ -1,5 +1,7 @@
 #pragma once
 
+#include <alex_types/assert.hpp>
+
 #include <functional>
 #include <limits>
 #include <memory>
@@ -9,6 +11,9 @@
 namespace alex {
 
 namespace detail {
+
+inline constexpr const auto tagged_union_invalid_tag =
+    std::numeric_limits<std::size_t>::max();
 
 /** @brief pack_at deduction guide and undefined invalid case.
  *  @tparam I the index to get the type of.
@@ -140,6 +145,16 @@ template <std::size_t I, typename... Ts>
   }
 }
 
+template <std::size_t I, typename... Ts>
+[[nodiscard]] constexpr auto union_chain_peek(const union_chain<Ts...> *link)
+    -> const type_list<Ts...>::template at<I> * {
+  if constexpr (I == 0) {
+    return std::addressof(link->choice.value);
+  } else {
+    return union_chain_peek<I - 1>(std::addressof(link->choice.next));
+  }
+}
+
 template <typename Visitor, typename Return, typename... Ts>
 concept is_valid_visitor =
     (std::is_same_v<Return, std::invoke_result_t<Visitor &, Ts &>> && ...);
@@ -150,14 +165,12 @@ template <class... Fs> struct create_visitor : Fs... {
 
 } // namespace detail
 
-inline constexpr const auto tagged_union_invalid_tag =
-    std::numeric_limits<std::size_t>::max();
-
 template <typename... Ts> class tagged_union {
 public:
+  static_assert(sizeof...(Ts) > 0);
   using type_list = detail::type_list<Ts...>;
 
-  ~tagged_union() { destroy_current(); }
+  constexpr ~tagged_union() { destroy_current(); }
 
   /**
    * Get the chain index of type 'T'.
@@ -177,14 +190,11 @@ public:
    */
   template <typename T, typename... Args>
     requires(type_list::template contains<T>())
+  [[nodiscard]]
   constexpr auto emplace(Args &&...args) -> T * {
     destroy_current();
     constexpr auto target_tag = tag_of<T>();
     auto *target = detail::union_chain_peek<target_tag>(&_chain);
-    if (target == nullptr) {
-      return nullptr;
-    }
-
     auto *result = std::construct_at(target, std::forward<Args>(args)...);
     _tag = target_tag;
     return result;
@@ -198,9 +208,15 @@ public:
    */
   template <typename T>
     requires(type_list::template contains<T>())
-  constexpr auto set(const T &value) -> void {
+  constexpr auto set(const T &value) -> T * {
+    if (is<T>()) {
+      auto *target = peek<T>();
+      *target = value;
+      return target;
+    }
+
     destroy_current();
-    emplace<T>(value);
+    return emplace<T>(value);
   }
 
   /**
@@ -211,16 +227,22 @@ public:
    */
   template <typename T>
     requires(type_list::template contains<T>())
-  constexpr auto set(T &&value) -> void {
+  constexpr auto set(T &&value) -> T * {
+    if (is<T>()) {
+      auto *target = peek<T>();
+      *target = std::move(value);
+      return target;
+    }
+
     destroy_current();
-    emplace<T>(std::move(value));
+    return emplace<T>(std::move(value));
   }
 
   /**
    * @brief Check if tagged_union contains any value.
    */
   [[nodiscard]] constexpr auto initialized() const -> bool {
-    return tag() != tagged_union_invalid_tag;
+    return tag() != detail::tagged_union_invalid_tag;
   }
 
   /**
@@ -265,6 +287,17 @@ public:
     return detail::union_chain_peek<I>(&_chain);
   }
 
+  template <std::size_t I>
+    requires(type_list::template indexable<I>())
+  [[nodiscard]] constexpr auto peek() const -> const
+      typename type_list::template at<I> * {
+    if (!is<I>()) {
+      return nullptr;
+    }
+
+    return detail::union_chain_peek<I>(&_chain);
+  }
+
   /**
    * @brief Get a pointer to the value of type 'T'.
    * @Tparam the index to peek at.
@@ -284,32 +317,21 @@ public:
    *
    * The visitor object's call operator matching the type at the current tag
    * index is engaged.
-   *
    * @return A value of the shared result type of the visitor's call operators.
    */
   template <typename Visitor,
             typename Result = std::invoke_result_t<
                 Visitor, typename type_list::template at<0> &>>
-  [[nodiscard]] constexpr auto visit(Visitor &&vis) -> Result {
-    static_assert(detail::is_valid_visitor<Visitor, Result, Ts...>,
-                  "all visitor overloads must return the same result type");
-
-    return [&]<std::size_t... Is>(std::index_sequence<Is...>) -> Result {
-      using fn_t = Result (*)(tagged_union &, Visitor &);
-      static constexpr fn_t table[] = {
-          [](tagged_union &self, Visitor &v) -> Result {
-            return std::invoke(v, *detail::union_chain_peek<Is>(&self._chain));
-          }...};
-      return table[_tag](*this, vis);
-    }(std::index_sequence_for<Ts...>{});
+  [[nodiscard]] constexpr auto visit(Visitor &&visitor) -> Result {
+    return _visit(*this, visitor);
   }
 
-#if 0
-  template <typename result_t, typename... fs_t>
-  [[nodiscard]] constexpr auto match(fs_t &&...fs) -> result_t {
-    return visit<result_t>(detail::create_visitor{std::forward<fs_t>(fs)...});
+  template <typename Visitor,
+            typename Result = std::invoke_result_t<
+                Visitor, typename type_list::template at<0> &>>
+  [[nodiscard]] constexpr auto visit(Visitor &&visitor) const -> Result {
+    return _visit(*this, visitor);
   }
-#endif
 
   /**
    * @brief Apply a series of functions that can be invoked on values contained
@@ -331,7 +353,42 @@ public:
     return visit(detail::create_visitor{std::forward<Fns>(fs)...});
   }
 
+  template <typename... Fns>
+  [[nodiscard]] constexpr auto match(Fns &&...fs) const -> auto {
+    return visit(detail::create_visitor{std::forward<Fns>(fs)...});
+  }
+
 private:
+  /**
+   * @brief Apply a visitor object of type 'Visitor' to tagged_union.
+   * @Tparam Visitor the visitor object to apply.
+   *
+   * The visitor object's call operator matching the type at the current tag
+   * index is engaged.
+   *
+   * @return A value of the shared result type of the visitor's call operators.
+   */
+  template <typename Self, typename Visitor,
+            typename Result = std::invoke_result_t<
+                Visitor, typename type_list::template at<0> &>>
+  [[nodiscard]] static constexpr auto _visit(Self &self, Visitor &&visitor)
+      -> Result {
+    static_assert(detail::is_valid_visitor<Visitor, Result, Ts...>,
+                  "all visitor overloads must return the same result type");
+
+    ALEX_TYPES_ASSERT(
+        self.initialized(),
+        "tagged_union must not be visited in when uninitialized.");
+
+    return [&]<std::size_t... Is>(std::index_sequence<Is...>) -> Result {
+      using fn_t = Result (*)(Self &, Visitor &);
+      static constexpr fn_t table[] = {[](Self &s, Visitor &v) -> Result {
+        return std::invoke(v, *detail::union_chain_peek<Is>(&s._chain));
+      }...};
+      return table[self._tag](self, visitor);
+    }(std::index_sequence_for<Ts...>{});
+  }
+
   /**
    * @brief destroy the currently held value at index tag().
    */
@@ -345,10 +402,10 @@ private:
     };
 
     match(destroy);
-    _tag = tagged_union_invalid_tag;
+    _tag = detail::tagged_union_invalid_tag;
   }
 
-  std::size_t _tag{tagged_union_invalid_tag};
+  std::size_t _tag{detail::tagged_union_invalid_tag};
   detail::union_chain<Ts...> _chain;
 };
 
