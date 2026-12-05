@@ -1,4 +1,6 @@
 #include <alex_types/inline_string.hpp>
+#include <alex_types/inline_string_formatter.hpp>
+
 #include <gtest/gtest.h>
 
 using namespace alex;
@@ -11,12 +13,15 @@ static_assert(sizeof(inline_string("helloworld")) == sizeof("helloworld"));
 TEST(inline_string, construct_from_literal) {
   auto v = inline_string{"my string literal"};
   EXPECT_GE(v.length(), 0u);
+  EXPECT_GE(v.max_length(), 17u);
+  EXPECT_GE(v.buffer_size(), 18u);
 }
 
 TEST(inline_string, construct_with_smaller_literal) {
   inline_string<64> v{"oke"};
   EXPECT_EQ(v.length(), 3u);
-  EXPECT_EQ(v.max_length(), 64u);
+  EXPECT_EQ(v.max_length(), 63u);
+  EXPECT_EQ(v.buffer_size(), 64u);
   EXPECT_EQ(sizeof(v), sizeof(decltype(v)::character_t) * 64u);
 }
 
@@ -52,16 +57,23 @@ TEST(inline_string, works_as_composable_globals) {
 
 TEST(inline_string, try_set) {
   auto buffer = inline_string<124>("");
-  ASSERT_TRUE(buffer.try_set("jeff"));
+  EXPECT_TRUE(buffer.try_set("jeff"));
   EXPECT_EQ(buffer, inline_string("jeff"));
-  ASSERT_TRUE(buffer.try_set("hello"));
+  EXPECT_TRUE(buffer.try_set("hello"));
   EXPECT_EQ(buffer.view(), "hello");
-  ASSERT_TRUE(buffer.try_set("space cowboy"));
+  EXPECT_TRUE(buffer.try_set("space cowboy"));
   EXPECT_EQ(buffer.view(), "space cowboy");
 
   const auto exact_fit = std::string(buffer.max_length(), 'a');
   ASSERT_TRUE(buffer.try_set(exact_fit));
 
-  const auto too_large = std::string(buffer.max_length() + 1, 'a');
+  const auto too_large = std::string(buffer.buffer_size(), 'a');
   ASSERT_FALSE(buffer.try_set(too_large));
+}
+
+TEST(inline_string, formatter) {
+  EXPECT_EQ(std::format("{}", inline_string<124>("alice")), "alice");
+  EXPECT_EQ(std::format("{}", inline_string("alice")), "alice");
+  EXPECT_EQ(std::format("{:>10}", inline_string("cobbler")), "   cobbler");
+  EXPECT_EQ(std::format("{:<10}", inline_string("alex")), "alex      ");
 }
