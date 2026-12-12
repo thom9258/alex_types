@@ -12,6 +12,15 @@ namespace alex {
 
 namespace detail {
 
+/** @brief define a type's constness relative to another type's constness.
+ *  @tparam Reference the reference for constness.
+ *  @tparam T the type to declare as const if 'Reference' is const otherwise
+ *          declare it as non-const.
+ */
+template <typename Reference, typename T>
+using imitate_constness_t =
+    std::conditional_t<std::is_const_v<Reference>, const T, T>;
+
 inline constexpr const auto tagged_union_invalid_tag =
     std::numeric_limits<std::size_t>::max();
 
@@ -155,6 +164,33 @@ template <std::size_t I, typename... Ts>
   }
 }
 
+/** @brief emplace element in union_chain at index.
+ *
+ * @Tparam I the chain index to get a value pointer from.
+ * @Tparam Ts the types in the union_chain.
+ * @Tparam Args the arguments to construct the element at index I.
+ *
+ * Recursively descent down the chain to find the union_chain whose index
+ * matches 'I', and construct it.
+ *
+ * @return the pointer to the newly constructed value.
+ */
+template <std::size_t I, typename... Ts, typename... Args>
+[[nodiscard]] constexpr auto union_chain_construct(union_chain<Ts...> *link,
+                                                   Args &&...args)
+    -> type_list<Ts...>::template at<I> * {
+
+  if constexpr (I == 0) {
+    auto *target = std::addressof(link->choice.value);
+    std::construct_at(target, std::forward<Args>(args)...);
+    return target;
+  } else {
+    auto *next = std::addressof(link->choice.next);
+    std::construct_at(next);
+    return union_chain_construct<I - 1>(next, std::forward<Args>(args)...);
+  }
+}
+
 template <typename Visitor, typename Return, typename... Ts>
 concept is_valid_visitor =
     (std::is_same_v<Return, std::invoke_result_t<Visitor &, Ts &>> && ...);
@@ -169,8 +205,63 @@ template <typename... Ts> class tagged_union {
 public:
   static_assert(sizeof...(Ts) > 0);
   using type_list = detail::type_list<Ts...>;
+  using this_value_t = tagged_union<Ts...>;
+  using this_reference_t = this_value_t &;
+  using this_const_reference_t = const this_value_t &;
+  using this_rvalue_reference_t = this_value_t &&;
 
   constexpr ~tagged_union() { destroy_current(); }
+
+  /**
+   * @brief Default constructor.
+   * Constructed as empty.
+   */
+  constexpr tagged_union() = default;
+
+  /**
+   * @brief Construct this from other lvalue tagged_union.
+   * @Tparam T the type to set.
+   * @Tparam Args the arguments to forward to the constructor of 'T'.
+   * @param other the other reference to assign to this.
+   */
+  constexpr tagged_union(this_const_reference_t other)
+    requires(std::is_copy_constructible_v<Ts> && ...)
+  {
+    construct_from_other(other);
+  }
+
+  /**
+   * @brief Construct this from other rvalue tagged_union.
+   * @param other the other reference to assign to this.
+   */
+  constexpr tagged_union(this_rvalue_reference_t other)
+    requires(std::is_move_constructible_v<Ts> && ...)
+  {
+    construct_from_other(std::move(other));
+  }
+
+  /**
+   * @brief Assign this from other lvalue tagged_union.
+   * @param other the other reference to assign to this.
+   */
+  constexpr auto operator=(this_const_reference_t other) -> this_reference_t
+    requires(std::is_copy_constructible_v<Ts> && ...)
+  {
+    return construct_from_other(other);
+  }
+
+  /**
+   * @brief Assign this from other rvalue tagged_union.
+   * @Tparam T the type to set.
+   * @Tparam Args the arguments to forward to the constructor of 'T'.
+   * @param other the other reference to assign to this.
+   */
+  constexpr auto operator=(this_rvalue_reference_t other) -> this_reference_t
+    requires(std::is_move_constructible_v<Ts> && ...)
+  {
+    auto &self = construct_from_other(std::move(other));
+    return self;
+  }
 
   /**
    * Get the chain index of type 'T'.
@@ -181,6 +272,22 @@ public:
   [[nodiscard]] static consteval auto tag_of() -> std::size_t {
     return detail::union_chain_index<T, Ts...>();
   }
+
+#if 0
+  /**
+   * @brief Set the index of tag index at 'T' to 'value' using copy semantics.
+   * @Tparam T the type to set.
+   * @param value the value to copy.
+   * The internally held current tag index is set to the tag index of 'T'.
+   */
+  template <typename T, typename... Args>
+    requires(type_list::template contains<T>())
+  static constexpr auto make(Args &&...args) -> tagged_union<Ts...> {
+    auto v = tagged_union<Ts...>{};
+    std::ignore = v.template emplace<T>(std::forward<Args>(args)...);
+    return v;
+  }
+#endif
 
   /**
    * @brief Construct in-place the index of tag index at 'T' to 'value'..
@@ -195,10 +302,10 @@ public:
   constexpr auto emplace(Args &&...args) -> T * {
     destroy_current();
     constexpr auto target_tag = tag_of<T>();
-    auto *target = detail::union_chain_peek<target_tag>(&_chain);
-    auto *result = std::construct_at(target, std::forward<Args>(args)...);
+    auto *target = detail::union_chain_construct<target_tag>(
+        &_chain, std::forward<Args>(args)...);
     _tag = target_tag;
-    return result;
+    return target;
   }
 
   /**
@@ -208,7 +315,8 @@ public:
    * The internally held current tag index is set to the tag index of 'T'.
    */
   template <typename T>
-    requires(type_list::template contains<T>())
+    requires(type_list::template contains<T>() &&
+             std::is_copy_constructible_v<T> && std::is_copy_assignable_v<T>)
   constexpr auto set(const T &value) -> T * {
     if (is<T>()) {
       auto *target = peek<T>();
@@ -216,7 +324,8 @@ public:
       return target;
     }
 
-    return emplace<T>(value);
+    const auto copy = value;
+    return emplace<T>(copy);
   }
 
   /**
@@ -226,7 +335,8 @@ public:
    * The internally held current tag index is set to the tag index of 'T'.
    */
   template <typename T>
-    requires(type_list::template contains<T>())
+    requires(type_list::template contains<T>() &&
+             std::is_move_constructible_v<T> && std::is_move_assignable_v<T>)
   constexpr auto set(T &&value) -> T * {
     if (is<T>()) {
       auto *target = peek<T>();
@@ -234,15 +344,21 @@ public:
       return target;
     }
 
-    return emplace<T>(std::move(value));
+    auto copy = std::move(value);
+    return emplace<T>(std::move(copy));
   }
 
   /**
    * @brief Check if tagged_union contains any value.
    */
-  [[nodiscard]] constexpr auto initialized() const -> bool {
+  [[nodiscard]] constexpr auto has_value() const -> bool {
     return tag() != detail::tagged_union_invalid_tag;
   }
+
+  /**
+   * @brief Check if tagged_union does not contain any value.
+   */
+  [[nodiscard]] constexpr auto empty() const -> bool { return !has_value(); }
 
   /**
    * @brief Get current tag index.
@@ -333,7 +449,7 @@ public:
 
   template <typename Visitor,
             typename Result = std::invoke_result_t<
-                Visitor, typename type_list::template at<0> &>>
+                Visitor, const typename type_list::template at<0> &>>
   [[nodiscard]] constexpr auto visit(Visitor &&visitor) const -> Result {
     return _visit(*this, visitor);
   }
@@ -375,15 +491,18 @@ private:
    */
   template <typename Self, typename Visitor,
             typename Result = std::invoke_result_t<
-                Visitor, typename type_list::template at<0> &>>
+                Visitor &, detail::imitate_constness_t<
+                               Self, typename type_list::template at<0>> &>>
   [[nodiscard]] static constexpr auto _visit(Self &self, Visitor &&visitor)
       -> Result {
-    static_assert(detail::is_valid_visitor<Visitor, Result, Ts...>,
-                  "all visitor overloads must return the same result type");
+    static_assert(
+        detail::is_valid_visitor<Visitor, Result,
+                                 detail::imitate_constness_t<Self, Ts>...>,
+        "all visitor overloads must return the same result type");
 
     ALEX_TYPES_ASSERT(
-        self.initialized(),
-        "tagged_union must not be visited in when uninitialized.");
+        self.has_value(),
+        "tagged_union must not be visited in when it has no value.");
 
     return [&]<std::size_t... Is>(std::index_sequence<Is...>) -> Result {
       using fn_t = Result (*)(Self &, Visitor &);
@@ -398,7 +517,7 @@ private:
    * @brief destroy the currently held value at index tag().
    */
   constexpr auto destroy_current() -> void {
-    if (!initialized()) {
+    if (!has_value()) {
       return;
     }
 
@@ -408,6 +527,35 @@ private:
 
     match(destroy);
     _tag = detail::tagged_union_invalid_tag;
+  }
+
+  /**
+   * @brief destroy the currently held value at index tag().
+   */
+  template <typename Other>
+    requires std::same_as<std::remove_cvref_t<Other>, this_value_t>
+  constexpr auto construct_from_other(Other &&other) -> this_reference_t {
+    if (this == std::addressof(other)) {
+      return *this;
+    }
+
+    if (!other.has_value()) {
+      destroy_current();
+      return *this;
+    }
+
+    auto construct_this_as_other = [&](auto &&value) {
+      using T = std::remove_cvref_t<decltype(value)>;
+      std::ignore = emplace<T>(std::forward_like<Other>(value));
+    };
+
+    other.match(construct_this_as_other);
+
+    if constexpr (!std::is_lvalue_reference_v<Other>) {
+      other.destroy_current();
+    }
+
+    return *this;
   }
 
   std::size_t _tag{detail::tagged_union_invalid_tag};
