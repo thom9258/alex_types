@@ -28,7 +28,8 @@ include(FetchContent)
 FetchContent_Declare(
   alex_types
   GIT_REPOSITORY https://github.com/thom9258/alex_types
-  GIT_TAG        main
+  GIT_TAG        v0.1.0
+  GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(alex_types)
 
