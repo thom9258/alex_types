@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
+
 project(alex_types VERSION 0.1.0 LANGUAGES CXX)
 
 add_library(alex_types INTERFACE)
