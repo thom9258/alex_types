@@ -8,7 +8,7 @@ if(MSVC)
   string(REPLACE "/RTC1" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
   # gtest is built without ASan; this stops a link error (LNK2038) from the
   # STL's ASan annotations not matching between gtest and the tests.
-  add_compile_definitions(_DISABLE_VECTOR_ANNOTATION _DISABLE_STRING_ANNOTATION)
+  add_compile_definitions(_DISABLE_STL_ANNOTATION)
 else()
   set(CMAKE_CXX_FLAGS
       "-Wall -Wextra -Wshadow -ggdb -fsanitize=address,undefined -fno-omit-frame-pointer")
