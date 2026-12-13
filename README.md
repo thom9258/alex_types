@@ -1,19 +1,45 @@
 # alex_types
 
+[![CI](https://github.com/thom9258/alex_types/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/thom9258/alex_types/actions/workflows/ci.yml) ![C++23](https://img.shields.io/badge/C%2B%2B-23-blue) ![Header-only](https://img.shields.io/badge/header--only-yes-brightgreen) [![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE.txt)
+
 **Fixed-capacity, zero-allocation containers for C++23.**
 Header-only, `constexpr`, exception-free. Everything lives inline: on the stack, inside your structs, or in static storage.
 
 <!-- TODO badges: C++23 · header-only · MIT · CI (ASan + UBSan) -->
 
-```cpp
-alex::inline_vector<64, Particle>  particles;   // std::vector,  without the heap
-alex::inline_string<32>            name;        // std::string,  without the heap
-alex::tagged_union<Move, Attack>   command;     // std::variant, with match() and pointer-returning access
-```
+| Type                  | Heap allocations | `constexpr` | Exceptions | When it can't fit                               | Instead of     |
+|-----------------------|------------------|-------------|------------|--------------------------------------------------|----------------|
+| `inline_vector<N, T>` | never            | yes         | never      | `put` / `emplace` return `nullptr`               | `std::vector`  |
+| `inline_string<N>`    | never            | yes         | never      | `try_set` truncates and returns `false`          | `std::string`  |
+| `tagged_union<Ts...>` | never            | yes         | never      | n/a. Visiting an empty union asserts             | `std::variant` |
+
+Capacity is part of the type. Running out of space is an ordinary result you check, not an error path.
 
 ---
 
-## 30-second tour
+## Install
+
+Header-only. Requires C++23.
+
+**CMake FetchContent**
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(
+  alex_types
+  GIT_REPOSITORY https://github.com/thom9258/alex_types
+  GIT_TAG        main
+)
+FetchContent_MakeAvailable(alex_types)
+
+target_link_libraries(your_target PRIVATE alex_types::alex_types)
+```
+
+**Or copy** `include/alex_types/` into your project.
+
+---
+
+## Example Usage
 
 ```cpp
 #include <alex_types/inline_string.hpp>
@@ -38,34 +64,6 @@ int main() {
               [](const Attack &a) { std::println("attack {}", a.target); });
 }
 ```
-
-The same code runs at compile time:
-
-```cpp
-static_assert([] {
-  auto queue = alex::inline_vector<8, Command>{};
-  if (auto *c = queue.emplace()) (void)c->emplace<Move>(1, 0);
-  if (auto *c = queue.emplace()) (void)c->emplace<Attack>(alex::inline_string<16>("orc"));
-
-  auto score = 0;
-  for (const auto &cmd : queue)
-    score += cmd.match([](const Move &m)   { return m.dx + m.dy; },
-                       [](const Attack &a) { return static_cast<int>(a.target.length()); });
-  return score;
-}() == 4);
-```
-
----
-
-## Guarantees
-
-| Type                  | Heap allocations | `constexpr` | Exceptions | When it can't fit                               | Instead of     |
-|-----------------------|------------------|-------------|------------|--------------------------------------------------|----------------|
-| `inline_vector<N, T>` | never            | yes         | never      | `put` / `emplace` return `nullptr`               | `std::vector`  |
-| `inline_string<N>`    | never            | yes         | never      | `try_set` truncates and returns `false`          | `std::string`  |
-| `tagged_union<Ts...>` | never            | yes         | never      | n/a. Visiting an empty union asserts             | `std::variant` |
-
-Capacity is part of the type. Running out of space is an ordinary result you check, not an error path.
 
 ---
 
@@ -159,14 +157,6 @@ const auto description = object.match(
 
 **No exceptions.** Every fallible operation reports failure in its return value (`nullptr` or `false`). That makes the library usable with `-fno-exceptions`, and the failure path is visible at the call site.
 
-**Dangling access is a compile error.** Accessors are deleted on rvalues, so you can't take a pointer into a temporary:
-
-```cpp
-auto make_ids() -> alex::inline_vector<4, int>;
-
-auto *p = make_ids().peek(0);   // error: use of deleted function 'peek(index_t) &&'
-```
-
 **Asserts are yours to control.** Contract violations, like popping an empty vector or visiting an empty union, go through one macro:
 
 ```cmake
@@ -178,8 +168,6 @@ set(ALEX_TYPES_ASSERTS ON)
 // Route failures into your own logging/crash handler (define before including any alex header)
 #define ALEX_TYPES_ASSERT_HANDLER(location, check, msg) my_engine::panic(location, check, msg)
 ```
-
-The default handler uses only `<cstdio>`, so including a header doesn't pull in `<format>` or `<iostream>`.
 
 ---
 
@@ -211,28 +199,6 @@ The default handler uses only `<cstdio>`, so including a header doesn't pull in 
 The unit tests run under AddressSanitizer and use an instrumented type to check that every construction has a matching destruction. See [`test/unit`](test/unit).
 
 <!-- TODO: Compiler Explorer links per type showing the generated code -->
-
----
-
-## Install
-
-Header-only. Requires C++23.
-
-**CMake FetchContent**
-
-```cmake
-include(FetchContent)
-FetchContent_Declare(
-  alex_types
-  GIT_REPOSITORY https://github.com/thom9258/alex_types
-  GIT_TAG        main
-)
-FetchContent_MakeAvailable(alex_types)
-
-target_link_libraries(your_target PRIVATE alex_types::alex_types)
-```
-
-**Or copy** `include/alex_types/` into your project.
 
 ---
 
