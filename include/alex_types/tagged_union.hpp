@@ -12,6 +12,14 @@ namespace alex {
 
 namespace detail {
 
+template <typename T, typename... Ts>
+inline constexpr std::size_t type_count_v =
+    (std::size_t{std::is_same_v<T, Ts>} + ... + 0);
+
+template <typename... Ts>
+inline constexpr bool all_unique_types_v =
+    ((type_count_v<Ts, Ts...> == 1) && ...);
+
 /** @brief define a type's constness relative to another type's constness.
  *  @tparam Reference the reference for constness.
  *  @tparam T the type to declare as const if 'Reference' is const otherwise
@@ -56,6 +64,12 @@ template <typename... Ts> struct type_list {
   /** @brief The total count of types.
    */
   static constexpr auto length_v = sizeof...(Ts);
+
+  static consteval auto length() -> std::size_t { return length_v; }
+
+  static consteval auto unique() -> bool {
+    return detail::all_unique_types_v<Ts...>;
+  }
 
   /** @brief Get type at index 'I'.
    */
@@ -203,8 +217,10 @@ template <class... Fs> struct create_visitor : Fs... {
 
 template <typename... Ts> class tagged_union {
 public:
-  static_assert(sizeof...(Ts) > 0);
   using type_list = detail::type_list<Ts...>;
+  static_assert(type_list::length() > 0);
+  static_assert(type_list::unique());
+
   using this_value_t = tagged_union<Ts...>;
   using this_reference_t = this_value_t &;
   using this_const_reference_t = const this_value_t &;
@@ -233,8 +249,11 @@ public:
   /**
    * @brief Construct this from other rvalue tagged_union.
    * @param other the other reference to assign to this.
+   * @note tagged_union is conditionally noexcept if all held
+   *       types are nothorow move constructible.
    */
-  constexpr tagged_union(this_rvalue_reference_t other)
+  constexpr tagged_union(this_rvalue_reference_t other) noexcept(
+      (std::is_nothrow_move_constructible_v<Ts> && ...))
     requires(std::is_move_constructible_v<Ts> && ...)
   {
     construct_from_other(std::move(other));
@@ -255,8 +274,11 @@ public:
    * @Tparam T the type to set.
    * @Tparam Args the arguments to forward to the constructor of 'T'.
    * @param other the other reference to assign to this.
+   * @note tagged_union is conditionally noexcept if all held
+   *       types are nothorow move constructible.
    */
-  constexpr auto operator=(this_rvalue_reference_t other) -> this_reference_t
+  constexpr auto operator=(this_rvalue_reference_t other) noexcept(
+      (std::is_nothrow_move_constructible_v<Ts> && ...)) -> this_reference_t
     requires(std::is_move_constructible_v<Ts> && ...)
   {
     auto &self = construct_from_other(std::move(other));

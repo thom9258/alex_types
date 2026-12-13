@@ -1,6 +1,8 @@
 #include <alex_types/tagged_union.hpp>
 #include <gtest/gtest.h>
 
+#include "loud.hpp"
+
 #include <print>
 #include <string>
 #include <type_traits>
@@ -76,6 +78,17 @@ consteval auto consteval_emplace_heap_string() -> bool {
 }
 
 static_assert(consteval_emplace_heap_string());
+
+struct throwing_move {
+  throwing_move(throwing_move &&) {} // not noexcept
+};
+
+static_assert(
+    std::is_nothrow_move_constructible_v<tagged_union<int, std::string>>);
+static_assert(
+    std::is_nothrow_move_assignable_v<tagged_union<int, std::string>>);
+static_assert(
+    !std::is_nothrow_move_constructible_v<tagged_union<int, throwing_move>>);
 
 } // namespace
 
@@ -194,80 +207,32 @@ TEST(tagged_union, const_match_and_visit) {
   std::println("was vec2: {}", is_vec2 ? "yes" : "no");
 }
 
-namespace operator_signal {
-
-struct target {
-  target() = default;
-  ~target() = default;
-  target(const target &) = delete;
-  target &operator=(const target &) = delete;
-  target(target &&) = delete;
-  target &operator=(target &&) = delete;
-
-  int constructed{0};
-  int moved{0};
-  int copied{0};
-  int destructed{0};
-};
-
-// Check that the tagged union does not care about destructors or constructors
-struct object {
-  object() = default;
-  explicit object(std::nullptr_t) = delete;
-  explicit object(target *signals) : _signals{signals} {
-    _signals->constructed = true;
-  }
-
-  object(const object &other) = delete;
-
-  object &operator=(const object &) = delete;
-
-  object(object &&other) {
-    std::swap(_signals, other._signals);
-    _signals->moved = true;
-  }
-
-  object &operator=(object &&other) {
-    std::swap(_signals, other._signals);
-    _signals->moved = true;
-    other._signals->moved = true;
-    return *this;
-  }
-
-  ~object() {
-    if (_signals != nullptr) {
-      _signals->destructed = true;
-    }
-  }
-
-  target *_signals{nullptr};
-};
-
-} // namespace operator_signal
-
-TEST(signaller, signals_works) {
-  auto signals = operator_signal::target{};
+TEST(signaller, moveable_object_works) {
+  auto signals = loud::target{};
   {
-    auto object = operator_signal::object(&signals);
+    auto object = loud::moveable_object(&signals);
     EXPECT_EQ(signals.constructed, 1);
     EXPECT_EQ(signals.destructed, 0);
+
+    auto other = std::move(object);
+    EXPECT_EQ(signals.move_constructed, 1);
   }
 
   EXPECT_EQ(signals.destructed, 1);
 }
 
 TEST(tagged_union, union_calls_constructor_on_emplace) {
-  auto signals = operator_signal::target{};
-  auto v = tagged_union<int, operator_signal::object>{};
-  std::ignore = v.emplace<operator_signal::object>(&signals);
+  auto signals = loud::target{};
+  auto v = tagged_union<int, loud::moveable_object>{};
+  std::ignore = v.emplace<loud::moveable_object>(&signals);
   EXPECT_EQ(signals.constructed, 1);
 }
 
 TEST(tagged_union, union_calls_destructors_in_its_own_destructor) {
-  auto signals = operator_signal::target{};
+  auto signals = loud::target{};
   {
-    auto v = tagged_union<int, operator_signal::object>{};
-    std::ignore = v.emplace<operator_signal::object>(&signals);
+    auto v = tagged_union<int, loud::moveable_object>{};
+    std::ignore = v.emplace<loud::moveable_object>(&signals);
     EXPECT_EQ(signals.destructed, 0);
   }
 
@@ -275,9 +240,9 @@ TEST(tagged_union, union_calls_destructors_in_its_own_destructor) {
 }
 
 TEST(tagged_union, union_calls_destructors_on_emplace) {
-  auto signals = operator_signal::target{};
-  auto v = tagged_union<int, operator_signal::object>{};
-  std::ignore = v.emplace<operator_signal::object>(&signals);
+  auto signals = loud::target{};
+  auto v = tagged_union<int, loud::moveable_object>{};
+  std::ignore = v.emplace<loud::moveable_object>(&signals);
   EXPECT_EQ(signals.destructed, 0);
   EXPECT_FALSE(signals.destructed);
 
@@ -286,9 +251,9 @@ TEST(tagged_union, union_calls_destructors_on_emplace) {
 }
 
 TEST(tagged_union, union_calls_destructors_on_lvalue_set) {
-  auto signals = operator_signal::target{};
-  auto v = tagged_union<int, operator_signal::object>{};
-  std::ignore = v.emplace<operator_signal::object>(&signals);
+  auto signals = loud::target{};
+  auto v = tagged_union<int, loud::moveable_object>{};
+  std::ignore = v.emplace<loud::moveable_object>(&signals);
   EXPECT_EQ(signals.destructed, 0);
 
   const auto value = int{23};
@@ -297,13 +262,68 @@ TEST(tagged_union, union_calls_destructors_on_lvalue_set) {
 }
 
 TEST(tagged_union, union_calls_destructors_on_rvalue_set) {
-  auto signals = operator_signal::target{};
-  auto v = tagged_union<int, operator_signal::object>{};
-  std::ignore = v.emplace<operator_signal::object>(&signals);
+  auto signals = loud::target{};
+  auto v = tagged_union<int, loud::moveable_object>{};
+  std::ignore = v.emplace<loud::moveable_object>(&signals);
   EXPECT_EQ(signals.destructed, 0);
 
   v.set(23);
   EXPECT_EQ(signals.destructed, 1);
+}
+
+TEST(tagged_union, calls_move_on_value_on_move) {
+  auto signals = loud::target{};
+  auto a = tagged_union<std::string, loud::moveable_object>{};
+  std::ignore = a.emplace<loud::moveable_object>(&signals);
+  EXPECT_EQ(signals.constructed, 1);
+  EXPECT_EQ(signals.destructed, 0);
+  EXPECT_EQ(signals.move_assigned, 0);
+  EXPECT_EQ(signals.move_constructed, 0);
+
+  auto b = std::move(a);
+  EXPECT_EQ(signals.constructed, 1);
+  EXPECT_EQ(signals.destructed, 0);
+  EXPECT_EQ(signals.move_assigned, 0);
+  EXPECT_EQ(signals.move_constructed, 1);
+}
+
+TEST(tagged_union, move_assignment_calls_destructors_on_moved_from_element) {
+  auto signals = loud::target{};
+  auto a = tagged_union<int, loud::moveable_object>{};
+  std::ignore = a.emplace<loud::moveable_object>(&signals);
+
+  EXPECT_EQ(signals.constructed, 1);
+  EXPECT_EQ(signals.destructed, 0);
+  EXPECT_EQ(signals.move_assigned, 0);
+  EXPECT_EQ(signals.move_constructed, 0);
+
+  auto b = decltype(a){};
+  b = std::move(a);
+
+  EXPECT_EQ(signals.constructed, 1);
+  EXPECT_EQ(signals.destructed, 0);
+  EXPECT_EQ(signals.move_assigned, 0);
+  EXPECT_EQ(signals.move_constructed, 1);
+}
+
+TEST(tagged_union,
+     empty_move_assignment_calls_destructors_on_moved_from_element) {
+  auto signals = loud::target{};
+  auto a = tagged_union<int, loud::moveable_object>{};
+  std::ignore = a.emplace<loud::moveable_object>(&signals);
+
+  EXPECT_EQ(signals.constructed, 1);
+  EXPECT_EQ(signals.destructed, 0);
+  EXPECT_EQ(signals.move_assigned, 0);
+  EXPECT_EQ(signals.move_constructed, 0);
+
+  auto b = decltype(a){};
+  b = std::move(a);
+
+  EXPECT_EQ(signals.constructed, 1);
+  EXPECT_EQ(signals.destructed, 0);
+  EXPECT_EQ(signals.move_assigned, 0);
+  EXPECT_EQ(signals.move_constructed, 1);
 }
 
 TEST(tagged_union, copy_assignment_operator) {
@@ -341,6 +361,30 @@ TEST(tagged_union, move_assignment_operator_to_itself_does_not_destruct_self) {
   ASSERT_TRUE(a.has_value());
   ASSERT_TRUE(a.is<std::string>());
   EXPECT_EQ(*a.peek<std::string>(), long_string);
+}
+
+TEST(tagged_union, move_operator) {
+  auto a = tagged_union<std::string, float>{};
+  std::ignore = a.emplace<std::string>(long_string);
+  auto b = a;
+
+  ASSERT_TRUE(a.is<std::string>());
+  EXPECT_EQ(*a.peek<std::string>(), long_string);
+
+  ASSERT_TRUE(b.is<std::string>());
+  EXPECT_EQ(*b.peek<std::string>(), long_string);
+
+  EXPECT_NE(a.peek<std::string>(), b.peek<std::string>());
+}
+
+TEST(tagged_union, move_constructor_destructs_moved_from) {
+  auto a = tagged_union<std::string, float>{};
+  std::ignore = a.emplace<std::string>(long_string);
+  auto b = std::move(a);
+
+  ASSERT_TRUE(a.empty());
+  ASSERT_TRUE(b.is<std::string>());
+  EXPECT_EQ(*b.peek<std::string>(), long_string);
 }
 
 namespace {
@@ -387,39 +431,3 @@ TEST(tagged_union, assignment_constructor_and_operators) {
   auto b = value::make<std::string>("hello world");
 }
 #endif
-
-TEST(tagged_union, move_assignment_calls_destructors_on_moved_from_element) {
-  auto signals = operator_signal::target{};
-  auto a = tagged_union<int, operator_signal::object>{};
-  std::ignore = a.emplace<operator_signal::object>(&signals);
-
-  EXPECT_EQ(signals.constructed, 1);
-  EXPECT_EQ(signals.destructed, 0);
-  EXPECT_EQ(signals.moved, 0);
-
-  auto b = decltype(a){};
-  b = std::move(a);
-
-  EXPECT_EQ(signals.constructed, 1);
-  EXPECT_EQ(signals.destructed, 0);
-  EXPECT_EQ(signals.moved, 1);
-}
-
-TEST(tagged_union, empty_move_assignment_calls_destructors_on_moved_from_element) {
-  auto signals = operator_signal::target{};
-  auto a = tagged_union<int, operator_signal::object>{};
-  std::ignore = a.emplace<operator_signal::object>(&signals);
-
-  EXPECT_EQ(signals.constructed, 1);
-  EXPECT_EQ(signals.destructed, 0);
-  EXPECT_EQ(signals.moved, 0);
-
-  auto b = decltype(a){};
-  b = std::move(a);
-
-  EXPECT_EQ(signals.constructed, 1);
-  EXPECT_EQ(signals.destructed, 0);
-  EXPECT_EQ(signals.moved, 1);
-}
-
-
