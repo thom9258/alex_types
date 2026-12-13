@@ -37,15 +37,16 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends cmake python3-pip
           if [ "${{ matrix.compiler }}" = clang ]; then
-            apt-get install -y --no-install-recommends clang
+            # Debian ships the ASan/UBSan runtimes separately from the compiler.
+            apt-get install -y --no-install-recommends clang-19 libclang-rt-19-dev
           fi
           pip install --break-system-packages conan
 
       - name: Select compiler
         run: |
           if [ "${{ matrix.compiler }}" = clang ]; then
-            echo "CC=clang"    >> "$GITHUB_ENV"
-            echo "CXX=clang++" >> "$GITHUB_ENV"
+            echo "CC=clang-19"    >> "$GITHUB_ENV"
+            echo "CXX=clang++-19" >> "$GITHUB_ENV"
           else
             echo "CC=gcc"      >> "$GITHUB_ENV"
             echo "CXX=g++"     >> "$GITHUB_ENV"
@@ -82,6 +83,63 @@ jobs:
       - name: Run tests
         working-directory: test/unit
         run: ./build/${{ matrix.build_type }}/test
+
+  # MSVC supports AddressSanitizer only (no UBSan), and no leak detection.
+  unit-tests-windows:
+    name: tests (msvc, ${{ matrix.build_type }}, asan)
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        build_type: [Debug, Release]
+    env:
+      # Overrides the Linux options above: detect_leaks is unsupported on Windows.
+      ASAN_OPTIONS: strict_string_checks=1
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      # Puts the MSVC tools on PATH, including the ASan runtime DLL the tests load.
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Conan
+        run: pip install conan
+
+      - name: Print versions
+        run: |
+          cl 2>&1 | head -1
+          cmake --version
+          conan --version
+
+      - name: Cache Conan packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.conan2/p
+          key: conan-msvc-${{ matrix.build_type }}-${{ hashFiles('test/unit/conanfile.txt') }}
+
+      - name: Install dependencies (gtest)
+        working-directory: test/unit
+        run: |
+          conan profile detect --force
+          conan install . --build=missing \
+            -s build_type=${{ matrix.build_type }} \
+            -s compiler.cppstd=23
+
+      # The Visual Studio generator is multi-config: one configure preset
+      # (conan-default), and a build preset per configuration.
+      - name: Configure
+        working-directory: test/unit
+        run: cmake --preset conan-default
+
+      - name: Build
+        working-directory: test/unit
+        run: cmake --build --preset conan-$(echo ${{ matrix.build_type }} | tr A-Z a-z) --parallel
+
+      - name: Run tests
+        working-directory: test/unit
+        run: ./build/${{ matrix.build_type }}/test.exe
 
   # Checks that a downstream project can consume the library through
   # FetchContent exactly as the README describes, using this commit's sources.
